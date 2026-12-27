@@ -102,6 +102,8 @@ def head_file(file_path, options, file_number, total_files):
                 # For regular files and stdin that have a buffer
                 data = file_obj.buffer.read(bytes_to_read)
                 if hasattr(sys.stdout, "buffer"):
+                    # Flush text headers before writing directly to the byte buffer.
+                    sys.stdout.flush()
                     sys.stdout.buffer.write(data)
                 else:
                     # Handle StringIO in tests
