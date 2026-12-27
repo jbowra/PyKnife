@@ -5,9 +5,11 @@ Tests for the head command.
 
 import sys
 import os
+import subprocess
 import unittest
 import tempfile
 from io import StringIO
+from pathlib import Path
 from src.commands import head
 from src.testing.reference_tester import compare_with_system
 
@@ -140,6 +142,56 @@ class TestHead(unittest.TestCase):
         
         self.assertEqual(exit_code, 1)
         self.assertTrue("nonexistent_file.txt" in stderr_output)
+
+
+class TestHeadByteOutput(unittest.TestCase):
+    """Exercise the real CLI with buffered binary standard output."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.first = Path(self.directory.name) / "first.bin"
+        self.second = Path(self.directory.name) / "second.bin"
+        self.first.write_bytes(b"\xff\xc3\xa9\x00")
+        self.second.write_bytes(b"xyz\n")
+
+    def run_head(self, *args, input_data=None):
+        """Capture raw CLI output without decoding or unbuffered mode."""
+        cli = Path(__file__).resolve().parents[1] / "src" / "cli.py"
+        result = subprocess.run(
+            [sys.executable, str(cli), "head", *map(str, args)],
+            input=input_data,
+            capture_output=True,
+            cwd=self.directory.name,
+            check=True,
+            env={key: value for key, value in os.environ.items()
+                 if key != "PYTHONUNBUFFERED"},
+        )
+        self.assertEqual(result.stderr, b"")
+        return result.stdout
+
+    def test_bytes_with_multiple_headers(self):
+        expected = (
+            f"==> {self.first.name} <=={os.linesep}".encode()
+            + b"\xff\xc3\xa9"
+            + f"{os.linesep}==> {self.second.name} <=={os.linesep}".encode()
+            + b"xyz"
+        )
+        self.assertEqual(
+            self.run_head("-c", 3, self.first.name, self.second.name), expected
+        )
+
+    def test_bytes_with_verbose_stdin_header(self):
+        self.assertEqual(
+            self.run_head("-v", "-c", 2, input_data=b"\xff\x00rest"),
+            f"==> standard input <=={os.linesep}".encode() + b"\xff\x00",
+        )
+
+    def test_bytes_with_quiet_files(self):
+        self.assertEqual(
+            self.run_head("-q", "-c", 3, self.first.name, self.second.name),
+            b"\xff\xc3\xa9xyz",
+        )
 
 
 @unittest.skipIf(os.environ.get('SKIP_REFERENCE_TESTS'), "Reference tests skipped")
